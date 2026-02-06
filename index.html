@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ethnicity Matters | Performance Hub</title>
+    <!-- Palette: Energetic & Playful -->
+    <!-- Confirmed: Mermaid JS and SVG are NOT used in this output. -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap');
+        body { font-family: 'Inter', sans-serif; -webkit-print-color-adjust: exact; }
+        .chart-container { position: relative; width: 100%; max-width: 100%; height: 350px; margin-left: auto; margin-right: auto; }
+        input::placeholder { color: rgba(255,255,255,0.3); }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        @media print {
+            .no-print { display: none !important; }
+            body { background: white !important; }
+            main { padding: 0 !important; }
+            .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; border: 1px solid #e2e8f0 !important; }
+            .max-w-7xl { max-width: 100% !important; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useRef } = React;
+
+        const Icon = ({ name, size = 16, className = "" }) => {
+            return <i data-lucide={name} style={{ width: size, height: size }} className={className}></i>;
+        };
+
+        // Utility to wrap labels for Chart.js
+        const wrapLabel = (label) => {
+            if (typeof label !== 'string') return label;
+            if (label.length <= 16) return label;
+            const words = label.split(' ');
+            const lines = [];
+            let currentLine = "";
+            words.forEach(word => {
+                if ((currentLine + word).length > 16) {
+                    lines.push(currentLine.trim());
+                    currentLine = word + " ";
+                } else {
+                    currentLine += word + " ";
+                }
+            });
+            lines.push(currentLine.trim());
+            return lines;
+        };
+
+        const DEFAULT_DATA = [
+            { id: 1, date: '2026-01-30', campaign: 'Super Market LNY', vendor: 'Eightplus', brand: 'RCSS', tactic: 'OLV', region: 'ON', creative: 'V1_ RCSS - ON', impression: 12510, click: 115, view: 8132, reach: 100, budget: 187.65 },
+            { id: 2, date: '2026-01-31', campaign: 'Super Market LNY', vendor: 'iTalkBB', brand: 'MKT', tactic: 'CTV', region: 'WEST', creative: 'V3_ RCSS - West', impression: 8934, click: 0, view: 8238, reach: 100, budget: 438.75 }
+        ];
+
+        const App = () => {
+            const [data, setData] = useState(DEFAULT_DATA);
+            const [loading, setLoading] = useState(false);
+            const [sheetUrl, setSheetUrl] = useState('');
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [clientName, setClientName] = useState('');
+            const [groupBy, setGroupBy] = useState('region');
+            const [perfGroupBy, setPerfGroupBy] = useState('region');
+            const [hiddenTiles, setHiddenTiles] = useState([]);
+            const [showDatePicker, setShowDatePicker] = useState(false);
+            const [startDate, setStartDate] = useState('');
+            const [endDate, setEndDate] = useState('');
+
+            // Chart Refs
+            const effTrendRef = useRef(null);
+            const vidTrendRef = useRef(null);
+            const impAnalysisRef = useRef(null);
+            const perfAnalysisRef = useRef(null);
+
+            // Formatting
+            const fmtWhole = (v) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(v || 0));
+            const fmtCurrWhole = (v) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.round(v || 0));
+            const fmtDec = (v) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v || 0);
+            const fmtCurr = (v) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(v || 0);
+            const fmtPct = (v) => (v || 0).toFixed(2) + '%';
+
+            const cleanNum = (val) => {
+                if (val === undefined || val === null || val === '') return 0;
+                const cleaned = val.toString().replace(/[$,%]/g, '').trim();
+                const num = parseFloat(cleaned);
+                return isNaN(num) ? 0 : num;
+            };
+
+            const fetchDataFromSheet = async () => {
+                if (!sheetUrl) return;
+                setLoading(true);
+                try {
+                    const csvUrl = sheetUrl.includes('/edit') ? sheetUrl.replace(/\/edit.*$/, '/export?format=csv') : sheetUrl;
+                    const response = await fetch(csvUrl);
+                    const text = await response.text();
+                    const rows = text.split('\n').map(row => row.split(','));
+                    const headers = rows[0].map(h => h.trim().toLowerCase());
+                    
+                    const parsedData = rows.slice(1).filter(r => r.length > 1).map((row, idx) => {
+                        const obj = { budget: 0, impression: 0, click: 0, view: 0, reach: 0 };
+                        headers.forEach((header, i) => {
+                            const val = row[i]?.trim();
+                            if (header.includes('date')) obj.date = val;
+                            if (header.includes('brand')) obj.brand = val;
+                            if (header.includes('vendor')) obj.vendor = val;
+                            if (header.includes('tactic')) obj.tactic = val;
+                            if (header.includes('region')) obj.region = val;
+                            if (header.includes('creative')) obj.creative = val;
+                            if (header.includes('impression')) obj.impression = cleanNum(val);
+                            if (header.includes('click')) obj.click = cleanNum(val);
+                            if (header.includes('reach')) obj.reach = cleanNum(val);
+                            if (header.includes('view')) obj.view = cleanNum(val);
+                            if (header.includes('budget')) obj.budget = cleanNum(val);
+                        });
+                        obj.id = idx;
+                        return obj;
+                    });
+                    if (parsedData.length > 0) setData(parsedData);
+                } catch (e) { console.error("Sync Error", e); } finally { setLoading(false); }
+            };
+
+            const filteredData = useMemo(() => {
+                let filtered = data;
+                if (startDate || endDate) {
+                    filtered = filtered.filter(item => {
+                        const d = new Date(item.date);
+                        const s = startDate ? new Date(startDate) : new Date('1900-01-01');
+                        const e = endDate ? new Date(endDate) : new Date('2100-01-01');
+                        return d >= s && d <= e;
+                    });
+                }
+                return filtered;
+            }, [data, startDate, endDate]);
+
+            const timeSeries = useMemo(() => {
+                const dates = {};
+                filteredData.forEach(item => {
+                    if (!dates[item.date]) dates[item.date] = { date: item.date, budget: 0, impression: 0, click: 0, view: 0 };
+                    dates[item.date].budget += item.budget;
+                    dates[item.date].impression += item.impression;
+                    dates[item.date].click += item.click;
+                    dates[item.date].view += item.view;
+                });
+                return Object.values(dates).sort((a,b) => new Date(a.date) - new Date(b.date)).map(d => ({
+                    ...d,
+                    ctr: d.impression > 0 ? (d.click / d.impression) * 100 : 0,
+                    vtr: d.impression > 0 ? (d.view / d.impression) * 100 : 0,
+                    cpc: d.click > 0 ? d.budget / d.click : 0,
+                    cpv: d.view > 0 ? d.budget / d.view : 0
+                }));
+            }, [filteredData]);
+
+            const getGroupStats = (dim) => {
+                const groups = {};
+                filteredData.forEach(item => {
+                    const key = item[dim] || 'N/A';
+                    if (!groups[key]) groups[key] = { name: key, budget: 0, impression: 0, click: 0, view: 0 };
+                    groups[key].budget += item.budget;
+                    groups[key].impression += item.impression;
+                    groups[key].click += item.click;
+                    groups[key].view += item.view;
+                });
+                return Object.values(groups).map(g => ({
+                    ...g,
+                    ctr: g.impression > 0 ? (g.click / g.impression) * 100 : 0,
+                    vtr: g.impression > 0 ? (g.view / g.impression) * 100 : 0,
+                    cpc: g.click > 0 ? g.budget / g.click : 0,
+                    cpv: g.view > 0 ? g.budget / g.view : 0
+                }));
+            };
+
+            const totals = useMemo(() => {
+                const res = filteredData.reduce((acc, curr) => ({
+                    budget: acc.budget + curr.budget,
+                    impression: acc.impression + curr.impression,
+                    click: acc.click + curr.click,
+                    view: acc.view + curr.view,
+                    reach: acc.reach + (curr.reach || 0)
+                }), { budget: 0, impression: 0, click: 0, view: 0, reach: 0 });
+                return {
+                    ...res,
+                    ctr: res.impression > 0 ? (res.click/res.impression)*100 : 0,
+                    cpc: res.click > 0 ? res.budget/res.click : 0,
+                    vtr: res.impression > 0 ? (res.view/res.impression)*100 : 0,
+                    cpv: res.view > 0 ? res.budget/res.view : 0
+                };
+            }, [filteredData]);
+
+            const baseOptions = {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'top', labels: { font: { weight: 'bold' } } },
+                    tooltip: {
+                        mode: 'index',
+                        intersect: false,
+                        callbacks: {
+                            title: function(tooltipItems) {
+                                const item = tooltipItems[0];
+                                let label = item.chart.data.labels[item.dataIndex];
+                                return Array.isArray(label) ? label.join(' ') : label;
+                            }
+                        }
+                    }
+                }
+            };
+
+            const drawCharts = () => {
+                if (activeTab !== 'dashboard') return;
+
+                const sharedTooltip = {
+                    callbacks: {
+                        title: (items) => {
+                            const label = items[0].chart.data.labels[items[0].dataIndex];
+                            return Array.isArray(label) ? label.join(' ') : label;
+                        }
+                    }
+                };
+
+                // 1. Efficiency Trend (CPC - Dark Crimson, CTR - Amber)
+                if (effTrendRef.current) {
+                    const ctx = effTrendRef.current.getContext('2d');
+                    if (window.effChart) window.effChart.destroy();
+                    window.effChart = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: timeSeries.map(d => d.date),
+                            datasets: [
+                                { label: 'CPC ($)', data: timeSeries.map(d => d.cpc), backgroundColor: '#b91c1c', yAxisID: 'y' },
+                                { label: 'CTR (%)', data: timeSeries.map(d => d.ctr), type: 'line', borderColor: '#f59e0b', backgroundColor: '#f59e0b', yAxisID: 'y1', tension: 0.3 }
+                            ]
+                        },
+                        options: { ...baseOptions, 
+                            scales: { 
+                                y: { type: 'linear', position: 'left', title: { display: true, text: 'CPC ($)' } },
+                                y1: { type: 'linear', position: 'right', grid: { display: false }, title: { display: true, text: 'CTR (%)' } }
+                            }
+                        }
+                    });
+                }
+
+                // 2. Video Trend (CPV - Dark Indigo, VTR - Pink)
+                if (vidTrendRef.current) {
+                    const ctx = vidTrendRef.current.getContext('2d');
+                    if (window.vidChart) window.vidChart.destroy();
+                    window.vidChart = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: timeSeries.map(d => d.date),
+                            datasets: [
+                                { label: 'CPV ($)', data: timeSeries.map(d => d.cpv), backgroundColor: '#4338ca', yAxisID: 'y' },
+                                { label: 'VTR (%)', data: timeSeries.map(d => d.vtr), type: 'line', borderColor: '#ec4899', backgroundColor: '#ec4899', yAxisID: 'y1', tension: 0.3 }
+                            ]
+                        },
+                        options: { ...baseOptions, 
+                            scales: { 
+                                y: { type: 'linear', position: 'left', title: { display: true, text: 'CPV ($)' } },
+                                y1: { type: 'linear', position: 'right', grid: { display: false }, title: { display: true, text: 'VTR (%)' } }
+                            }
+                        }
+                    });
+                }
+
+                // 3. Budget vs Impression Analysis
+                if (impAnalysisRef.current) {
+                    const ctx = impAnalysisRef.current.getContext('2d');
+                    const stats = getGroupStats(groupBy);
+                    if (window.impChart) window.impChart.destroy();
+                    window.impChart = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: stats.map(s => wrapLabel(s.name)),
+                            datasets: [
+                                { label: 'Budget ($)', data: stats.map(s => s.budget), backgroundColor: '#ff1c1c' },
+                                { label: 'Impressions', data: stats.map(s => s.impression), backgroundColor: '#10b981' }
+                            ]
+                        },
+                        options: { ...baseOptions, scales: { y: { beginAtZero: true } } }
+                    });
+                }
+
+                // 4. Budget vs Performance Analysis (CTR & VTR)
+                if (perfAnalysisRef.current) {
+                    const ctx = perfAnalysisRef.current.getContext('2d');
+                    const stats = getGroupStats(perfGroupBy);
+                    if (window.perfChart) window.perfChart.destroy();
+                    window.perfChart = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: stats.map(s => wrapLabel(s.name)),
+                            datasets: [
+                                { label: 'Budget ($)', data: stats.map(s => s.budget), backgroundColor: '#fee2e2', yAxisID: 'y' },
+                                { label: 'CTR (%)', data: stats.map(s => s.ctr), type: 'line', borderColor: '#f59e0b', yAxisID: 'y1' },
+                                { label: 'VTR (%)', data: stats.map(s => s.vtr), type: 'line', borderColor: '#ec4899', yAxisID: 'y1' }
+                            ]
+                        },
+                        options: { ...baseOptions, 
+                            scales: { 
+                                y: { position: 'left', title: { display: true, text: 'Spend ($)' } },
+                                y1: { position: 'right', grid: { display: false }, title: { display: true, text: 'Engagement %' } }
+                            }
+                        }
+                    });
+                }
+            };
+
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+                drawCharts();
+            }, [activeTab, filteredData, groupBy, perfGroupBy, showDatePicker]);
+
+            const isVisible = (id) => !hiddenTiles.includes(id);
+
+            return (
+                <div className="min-h-screen flex flex-col bg-slate-50">
+                    <header className="bg-[#ff1c1c] px-6 py-4 flex items-center justify-between sticky top-0 z-50 shadow-lg text-white no-print">
+                        <div className="flex items-center gap-6">
+                            <span className="text-xl font-bold italic tracking-tight shrink-0">Ethnicity Matters</span>
+                            <div className="h-8 w-px bg-white/20 hidden lg:block" />
+                            <div className="flex flex-col min-w-[320px] bg-white/10 p-2 px-3 rounded-xl border border-white/20 hover:bg-white/15 transition-all group">
+                                <label className="text-[10px] font-black text-red-100 uppercase tracking-widest flex items-center gap-1.5 mb-1 group-focus-within:text-white">
+                                    <Icon name="pen-line" size={10} /> Client and Campaign
+                                </label>
+                                <input type="text" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="[REQUIRED: ENTER NAME HERE]" className="bg-transparent text-sm font-black text-white outline-none border-b border-dashed border-white/40 focus:border-white focus:border-solid py-0.5 uppercase tracking-tight" />
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                            <button onClick={fetchDataFromSheet} className="bg-white/10 hover:bg-white/20 p-2 rounded-xl border border-white/20"><Icon name="refresh-cw" className={loading ? "animate-spin" : ""} /></button>
+                            <button onClick={() => setShowDatePicker(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold border border-white/30 bg-white/10 hover:bg-white/20 transition-all text-white"><Icon name="calendar" size={18} /> <span className="hidden md:inline">Dates</span></button>
+                            <nav className="flex bg-black/10 p-1 rounded-xl">
+                                <button onClick={() => setActiveTab('dashboard')} className={`p-2 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-white text-[#ff1c1c]' : 'text-white'}`}><Icon name="trending-up" /></button>
+                                <button onClick={() => setActiveTab('settings')} className={`p-2 rounded-lg transition-colors ${activeTab === 'settings' ? 'bg-white text-[#ff1c1c]' : 'text-white'}`}><Icon name="settings" /></button>
+                            </nav>
+                        </div>
+                    </header>
+
+                    {showDatePicker && (
+                        <div className="fixed inset-0 z-[60] flex items-start justify-center pt-24 bg-slate-900/20 backdrop-blur-sm no-print">
+                            <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md border border-slate-200">
+                                <div className="flex justify-between items-center mb-6"><h3 className="font-bold text-[#ff1c1c] uppercase text-xs tracking-widest">Select Date Range</h3><button onClick={() => setShowDatePicker(false)}><Icon name="x" className="text-slate-400" /></button></div>
+                                <div className="grid grid-cols-2 gap-4 mb-6">
+                                    <div><label className="text-[9px] font-bold text-slate-400 uppercase">Start Date</label><input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full border border-slate-200 p-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#ff1c1c]" /></div>
+                                    <div><label className="text-[9px] font-bold text-slate-400 uppercase">End Date</label><input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full border border-slate-200 p-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-[#ff1c1c]" /></div>
+                                </div>
+                                <button onClick={() => setShowDatePicker(false)} className="w-full bg-[#ff1c1c] text-white py-3 rounded-xl font-bold shadow-lg hover:opacity-90">Apply Filters</button>
+                            </div>
+                        </div>
+                    )}
+
+                    <main className="p-6 flex-1 w-full overflow-y-auto">
+                        <div className="max-w-7xl mx-auto space-y-8">
+                            <div className="flex items-center justify-between">
+                                <div className="border-l-4 border-[#ff1c1c] pl-4">
+                                    <h2 className="text-3xl font-black uppercase text-slate-800 tracking-tight">{clientName || 'Campaign Overview'}</h2>
+                                    <p className="text-slate-400 font-medium text-sm italic">Agency Performance Intelligence Hub</p>
+                                </div>
+                                {hiddenTiles.length > 0 && <button onClick={() => setHiddenTiles([])} className="no-print flex items-center gap-2 px-4 py-2 bg-slate-800 text-white rounded-lg text-xs font-bold shadow-lg hover:bg-slate-700 transition-all"><Icon name="rotate-ccw" size={12} /> Restore Items</button>}
+                            </div>
+
+                            {activeTab === 'dashboard' && (
+                                <div className="space-y-10 pb-20">
+                                    {/* Row 1: KPI Tiles (Whole Numbers) */}
+                                    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                                        {[
+                                            { id: 'v1', label: 'Budget', val: fmtCurrWhole(totals.budget), color: 'text-blue-600', icon: 'dollar-sign' },
+                                            { id: 'v2', label: 'Impression', val: fmtWhole(totals.impression), color: 'text-emerald-600', icon: 'globe' },
+                                            { id: 'v3', label: 'Clicks', val: fmtWhole(totals.click), color: 'text-amber-600', icon: 'mouse-pointer-2' },
+                                            { id: 'v5', label: 'Reach', val: fmtWhole(totals.reach), color: 'text-[#ff1c1c]', icon: 'users' },
+                                            { id: 'v4', label: 'Views', val: fmtWhole(totals.view), color: 'text-purple-600', icon: 'eye' }
+                                        ].map(c => isVisible(c.id) && (
+                                            <div key={c.id} className="group relative bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                                <button onClick={() => setHiddenTiles([...hiddenTiles, c.id])} className="no-print absolute top-2 right-2 opacity-0 group-hover:opacity-100 text-slate-300 hover:text-red-500 transition-all"><Icon name="trash-2" size={12}/></button>
+                                                <div className="flex items-center gap-2 mb-3 text-slate-300"><Icon name={c.icon} size={14} /><p className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">{c.label}</p></div>
+                                                <h3 className={`text-xl font-black ${c.color}`}>{c.val}</h3>
+                                            </div>
+                                        ))}
+                                    </div>
+
+                                    {/* Efficiency Overview Row */}
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                        {[
+                                            { id: 'e1', label: 'Avg CTR', val: fmtPct(totals.ctr), color: 'text-orange-600', icon: 'target' },
+                                            { id: 'e2', label: 'Avg CPC', val: fmtCurr(totals.cpc), color: 'text-indigo-600', icon: 'zap' },
+                                            { id: 'e3', label: 'Avg VTR', val: fmtPct(totals.vtr), color: 'text-pink-600', icon: 'activity' },
+                                            { id: 'e4', label: 'Avg CPV', val: fmtCurr(totals.cpv), color: 'text-teal-600', icon: 'percent' }
+                                        ].map(c => isVisible(c.id) && (
+                                            <div key={c.id} className="group relative bg-white p-6 rounded-2xl shadow-sm border border-slate-200 border-t-4 border-t-slate-200">
+                                                <button onClick={() => setHiddenTiles([...hiddenTiles, c.id])} className="no-print absolute top-2 right-2 opacity-0 group-hover:opacity-100 text-slate-300 hover:text-red-500 transition-all"><Icon name="trash-2" size={12}/></button>
+                                                <div className="flex items-center gap-2 mb-3 text-slate-300"><Icon name={c.icon} size={14} /><p className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">{c.label}</p></div>
+                                                <h3 className={`text-xl font-black ${c.color}`}>{c.val}</h3>
+                                            </div>
+                                        ))}
+                                    </div>
+
+                                    {/* Main Trend Charts */}
+                                    <div className="space-y-6">
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                            <h3 className="font-bold text-xs uppercase text-slate-500 flex items-center gap-2 mb-6"><Icon name="activity" className="text-[#ff1c1c]" /> Efficiency Trends (CPC & CTR)</h3>
+                                            <div className="chart-container"><canvas ref={effTrendRef}></canvas></div>
+                                            <p className="mt-4 text-xs text-slate-500">Correlation between cost efficiency (CPC) and engagement rate (CTR) over time.</p>
+                                        </div>
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                            <h3 className="font-bold text-xs uppercase text-slate-500 flex items-center gap-2 mb-6"><Icon name="eye" className="text-purple-600" /> Video Performance Trends (CPV & VTR)</h3>
+                                            <div className="chart-container"><canvas ref={vidTrendRef}></canvas></div>
+                                            <p className="mt-4 text-xs text-slate-500">Visualizing video completion rate (VTR) against historical cost-per-view (CPV) data.</p>
+                                        </div>
+                                    </div>
+
+                                    {/* Categorical Analysis Sections */}
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                        <div className="flex items-center justify-between mb-6">
+                                            <h3 className="font-bold text-xs uppercase text-slate-500 flex items-center gap-2"><Icon name="bar-chart-3" className="text-emerald-600" /> Budget vs Impression Analysis</h3>
+                                            <div className="flex bg-slate-100 p-1 rounded-lg no-print">
+                                                {['brand', 'region', 'tactic'].map(g => (<button key={g} onClick={() => setGroupBy(g)} className={`px-3 py-1.5 rounded-md text-[10px] font-bold transition-all ${groupBy === g ? 'bg-white text-[#ff1c1c] shadow-sm' : 'text-slate-400'}`}>{g.toUpperCase()}</button>))}
+                                            </div>
+                                        </div>
+                                        <div className="chart-container"><canvas ref={impAnalysisRef}></canvas></div>
+                                        <p className="mt-4 text-xs text-slate-500">Distribution of media spend against delivered volume across categories.</p>
+                                    </div>
+
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                        <div className="flex items-center justify-between mb-6">
+                                            <h3 className="font-bold text-xs uppercase text-slate-500 flex items-center gap-2"><Icon name="percent" className="text-[#ff1c1c]" /> Budget vs Performance Analysis (CTR & VTR)</h3>
+                                            <div className="flex bg-slate-100 p-1 rounded-lg no-print">
+                                                {['brand', 'region', 'tactic'].map(g => (<button key={g} onClick={() => setPerfGroupBy(g)} className={`px-3 py-1.5 rounded-md text-[10px] font-bold transition-all ${perfGroupBy === g ? 'bg-white text-[#ff1c1c] shadow-sm' : 'text-slate-400'}`}>{g.toUpperCase()}</button>))}
+                                            </div>
+                                        </div>
+                                        <div className="chart-container"><canvas ref={perfAnalysisRef}></canvas></div>
+                                        <p className="mt-4 text-xs text-slate-500">Relating specific media investment to qualitative engagement percentages.</p>
+                                    </div>
+
+                                    {/* Performance Summaries */}
+                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pb-12">
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                            <div className="flex items-center gap-2 mb-4 text-[#ff1c1c]"><Icon name="tags" /><h3 className="text-xs font-bold uppercase text-slate-500">Performance by Brand</h3></div>
+                                            <div className="overflow-x-auto"><table className="w-full text-[11px]"><thead className="border-b text-slate-400"><tr><th className="text-left py-2 font-bold uppercase">Brand</th><th className="text-right font-bold uppercase">CTR</th><th className="text-right font-bold uppercase">CPC</th><th className="text-right font-bold uppercase">VTR</th><th className="text-right font-bold uppercase">CPV</th></tr></thead><tbody className="divide-y">{getGroupStats('brand').map((b,i) => (<tr key={i} className="hover:bg-slate-50"><td className="py-2.5 font-bold text-slate-700">{b.name}</td><td className="text-right font-bold text-blue-600">{fmtPct(b.ctr)}</td><td className="text-right text-slate-500">{fmtCurr(b.cpc)}</td><td className="text-right font-bold text-purple-600">{fmtPct(b.vtr)}</td><td className="text-right text-teal-600 font-bold">{fmtCurr(b.cpv)}</td></tr>))}</tbody></table></div>
+                                        </div>
+                                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                                            <div className="flex items-center gap-2 mb-4 text-[#ff1c1c]"><Icon name="clapperboard" /><h3 className="text-xs font-bold uppercase text-slate-500">Performance by Creative</h3></div>
+                                            <div className="overflow-x-auto"><table className="w-full text-[11px]"><thead className="border-b text-slate-400"><tr><th className="text-left py-2 font-bold uppercase">Asset</th><th className="text-right font-bold uppercase">CTR</th><th className="text-right font-bold uppercase">CPC</th><th className="text-right font-bold uppercase">VTR</th><th className="text-right font-bold uppercase">CPV</th></tr></thead><tbody className="divide-y">{getGroupStats('creative').map((c,i) => (<tr key={i} className="hover:bg-slate-50"><td className="py-2.5 font-bold text-slate-700 truncate max-w-[150px]">{c.name}</td><td className="text-right font-bold text-blue-600">{fmtPct(c.ctr)}</td><td className="text-right text-slate-500">{fmtCurr(c.cpc)}</td><td className="text-right font-bold text-purple-600">{fmtPct(c.vtr)}</td><td className="text-right text-teal-600 font-bold">{fmtCurr(c.cpv)}</td></tr>))}</tbody></table></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {activeTab === 'settings' && (
+                                <div className="max-w-2xl mx-auto bg-white p-10 rounded-3xl shadow-xl border border-slate-200 space-y-8 no-print">
+                                    <div className="border-b pb-6">
+                                        <h2 className="text-xl font-black uppercase text-slate-800 flex items-center gap-2"><Icon name="file-spreadsheet" className="text-emerald-600" /> Live Connection</h2>
+                                        <p className="text-sm text-slate-400 mt-1 font-medium">Link your campaign CSV export to refresh intelligence metrics instantly.</p>
+                                    </div>
+                                    <div className="space-y-4">
+                                        <label className="text-[10px] font-bold uppercase text-slate-400 tracking-widest">CSV Export Link</label>
+                                        <div className="flex gap-2">
+                                            <input type="text" value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/.../export?format=csv" className="flex-1 p-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-2 focus:ring-[#ff1c1c] text-sm font-medium" />
+                                            <button onClick={fetchDataFromSheet} className="bg-[#ff1c1c] text-white px-10 rounded-2xl font-black hover:opacity-90 transition-all shadow-lg shadow-red-100 uppercase">Sync</button>
+                                        </div>
+                                    </div>
+                                    <div className="bg-blue-50 p-6 rounded-2xl flex gap-4 text-blue-800 text-xs leading-relaxed">
+                                        <Icon name="info" className="shrink-0" size={18} />
+                                        <div><p className="font-bold mb-1 uppercase tracking-wide">Sync Note</p><p>CSV must include: <strong>Date, Brand, Vendor, Tactic, Region, Creative, Impression, Click, Reach, View, Budget.</strong></p></div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <footer className="text-center pt-16 pb-8 border-t border-slate-100 mt-12 no-print">
+                            <p className="text-[10px] font-bold text-slate-300 uppercase tracking-[0.2em]">© 2026 Ethnicity Matters Intelligence Hub • Final v7.0 (Chart.js)</p>
+                        </footer>
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
